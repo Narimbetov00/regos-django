@@ -41,11 +41,30 @@ class AsyncTransport:
         self.timeout = timeout
         self.max_retries = max_retries
         self.auto_raise = auto_raise_for_errors
+        self.verify_ssl = verify_ssl
         self._limiter = get_async_limiter(self.integration_id, rate_limit_rps, rate_limit_burst)
-        self._client = httpx.AsyncClient(timeout=timeout, verify=verify_ssl)
+        self._client: Optional[httpx.AsyncClient] = None
+        self._client_loop: Any = None
+
+    @property
+    def client(self) -> httpx.AsyncClient:
+        try:
+            current_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            current_loop = None
+
+        if (
+            self._client is None
+            or self._client.is_closed
+            or (self._client_loop is not None and self._client_loop != current_loop)
+        ):
+            self._client = httpx.AsyncClient(timeout=self.timeout, verify=self.verify_ssl)
+            self._client_loop = current_loop
+        return self._client
 
     async def aclose(self) -> None:
-        await self._client.aclose()
+        if self._client and not self._client.is_closed:
+            await self._client.aclose()
 
     async def __aenter__(self) -> "AsyncTransport":
         return self
@@ -70,7 +89,7 @@ class AsyncTransport:
         for attempt in range(self.max_retries):
             await self._limiter.acquire()
             try:
-                resp = await self._client.post(url, json=payload, headers=headers)
+                resp = await self.client.post(url, json=payload, headers=headers)
                 last_response = resp
             except (httpx.TimeoutException, httpx.NetworkError) as err:
                 if attempt >= self.max_retries - 1:
@@ -137,7 +156,7 @@ class AsyncTransport:
 
         await self._limiter.acquire()
         try:
-            resp = await self._client.post(url, data=data, files=files, headers=headers)
+            resp = await self.client.post(url, data=data, files=files, headers=headers)
         except (httpx.TimeoutException, httpx.NetworkError) as err:
             raise RegosNetworkError(f"Multipart upload failed for {url}: {err}") from err
 
