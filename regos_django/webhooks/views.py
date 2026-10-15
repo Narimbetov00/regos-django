@@ -43,9 +43,14 @@ class RegosWebhookView(View):
         connected_integration_id = payload.get("connected_integration_id")
         nested_data = payload.get("data") or {}
 
-        # Resolve action (either outer action or inner data.action)
-        action = nested_data.get("action") if isinstance(nested_data, dict) else payload.get("action")
-        event_data = nested_data.get("data") if isinstance(nested_data, dict) else nested_data
+        # Resolve action & event_data (supports both direct {action, data: {...}} and nested {data: {action, data: {...}}})
+        if isinstance(nested_data, dict) and nested_data.get("action"):
+            action = nested_data.get("action")
+            event_data = nested_data.get("data") if "data" in nested_data else nested_data
+        else:
+            action = payload.get("action")
+            event_data = nested_data
+
 
         logger.info(
             "REGOS webhook received: event_id=%s, action=%s, integration_id=%s",
